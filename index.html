@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tutor & Student Sessions</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.23/jspdf.plugin.autotable.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .animate-fadeInOut {
+            animation: fadeInOut 4s forwards;
+        }
+        @keyframes fadeInOut {
+            0% { opacity: 0; transform: translateY(-20px); }
+            10% { opacity: 1; transform: translateY(0); }
+            90% { opacity: 1; transform: translateY(0); }
+            100% { opacity: 0; transform: translateY(-20px); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 font-sans text-gray-800 antialiased">
+
+    <div id="root" class="container mx-auto p-4 md:p-8"></div>
+    <div id="notification-popup" class="fixed top-5 left-1/2 -translate-x-1/2 p-3 bg-blue-500 text-white rounded-lg shadow-xl z-50 hidden text-sm font-medium"></div>
+
+    <script type="module">
+        // Updated Firebase modular imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.1.0/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.1.0/firebase-auth.js";
+        import { getFirestore, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/10.1.0/firebase-firestore.js";
+
+        // Global variables provided by the canvas environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        const root = document.getElementById('root');
+        let db;
+        let auth;
+        let currentUser = null;
+        let page = 'front-page';
+        let isLoading = true;
+        let unsubscribe = null; // Global variable for Firestore listener
+
+        // Icons as inline SVG for convenience
+        const icons = {
+            Briefcase: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-briefcase"><rect width="20" height="14" x="2" y="7" rx="2" ry="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><path d="M12 12h0"/></svg>`,
+            User: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-user"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+            BookOpen: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-book-open"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`,
+            Loader2: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-loader-2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>`,
+            Check: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check"><path d="M20 6 9 17l-5-5"/></svg>`,
+            X: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
+            Trash2: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucude-trash-2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
+            Plus: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+            Printer: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-printer"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>`,
+            Wand2: `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-wand-2"><path d="m21.5 2-6.4 6.4"/><path d="m3 21.5 6.4-6.4"/><path d="M12.8 12.8 9.3 16.3"/><path d="M8.2 8.2 4.7 11.7"/><path d="M15.7 8.7 19.2 5.2"/><path d="M19.2 15.7 15.7 19.2"/><path d="M8.7 15.7 5.2 19.2"/><path d="M15.7 8.7 19.2 5.2"/></svg>`
+        };
+
+        const showNotification = (message) => {
+            const notificationElement = document.getElementById('notification-popup');
+            if (notificationElement) {
+                notificationElement.textContent = message;
+                notificationElement.classList.remove('hidden');
+                notificationElement.classList.add('animate-fadeInOut');
+                setTimeout(() => {
+                    notificationElement.classList.add('hidden');
+                    notificationElement.classList.remove('animate-fadeInOut');
+                }, 4000);
+            }
+        };
+        
+        // Confirmation Modal for admin actions
+        const showConfirmModal = (message, onConfirm) => {
+            const modalHtml = `
+                <div id="confirm-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full flex items-center justify-center z-50">
+                    <div class="bg-white p-6 rounded-lg shadow-xl w-full max-w-sm mx-auto">
+                        <div class="text-lg font-medium text-gray-900 mb-4">${message}</div>
+                        <div class="flex justify-end gap-2">
+                            <button id="modal-cancel" class="px-4 py-2 text-sm font-medium text-gray-700 bg-gray-200 rounded-lg hover:bg-gray-300 transition-colors">
+                                Cancel
+                            </button>
+                            <button id="modal-confirm" class="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors">
+                                Confirm
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.insertAdjacentHTML('beforeend', modalHtml);
+
+            document.getElementById('modal-cancel').addEventListener('click', () => {
+                document.getElementById('confirm-modal').remove();
+            });
+
+            document.getElementById('modal-confirm').addEventListener('click', () => {
+                onConfirm();
+                document.getElementById('confirm-modal').remove();
+            });
+        };
+
+        const setPage = (newPage) => {
+            // Unsubscribe from any active listeners before changing the page
+            if (unsubscribe) {
+                unsubscribe();
+                unsubscribe = null;
+            }
+            page = newPage;
+            render();
+        };
+
+        // Handles user sign in
+        const handleSignIn = async (role, username, password) => {
+            isLoading = true;
+            render();
+            try {
+                if (role === 'admin') {
+                    // Updated admin credentials
+                    if (username === 'Admin' && password === 'P@q123456') {
+                        currentUser = { uid: 'admin-user-id', username, role };
+                        showNotification(`Welcome, ${username}!`);
+                        setPage('admin-home');
+                    } else {
+                        showNotification('Invalid admin credentials.');
+                    }
+                    isLoading = false;
+                    render();
+                    return;
+                }
+
+                const usersRef = collection(db, `artifacts/${appId}/public/data/users`);
+                const q = query(usersRef, where('username', '==', username), where('role', '==', role));
+                const existingUsers = await getDocs(q);
+
+                if (!existingUsers.empty) {
+                    const userDoc = existingUsers.docs[0];
+                    if (userDoc.data().password === password) {
+                        currentUser = { uid: userDoc.id, ...userDoc.data() };
+                        showNotification(`Welcome back, ${username}!`);
+                        setPage(role === 'tutor' ? 'tutor-home' : 'student-home');
+                    } else {
+                        showNotification('Login failed. Please check your password.');
+                    }
+                } else {
+                    showNotification('No account found with that username and role.');
+                }
+            } catch (error) {
+                console.error("Authentication error:", error);
+                showNotification('An error occurred during sign in. Please try again.');
+            } finally {
+                isLoading = false;
+                render();
+            }
+        };
+
+        // Handles new user registration
+        const handleRegister = async (role, username, password, email, phoneNumber) => {
+            isLoading = true;
+            render();
+            try {
+                const usersRef = collection(db, `artifacts/${appId}/public/data/users`);
+                const q = query(usersRef, where('username', '==', username));
+                const existingUsers = await getDocs(q);
+
+                if (existingUsers.empty) {
+                    // No user found, so register a new one.
+                    const userDocRef = doc(db, `artifacts/${appId}/public/data/users`, crypto.randomUUID());
+                    const userData = { username, password, email, phoneNumber, role, id: userDocRef.id };
+                    await setDoc(userDocRef, userData);
+                    currentUser = { uid: userDocRef.id, ...userData };
+                    showNotification(`Registration for ${username} successful! You are now logged in.`);
+                    setPage(role === 'tutor' ? 'tutor-home' : 'student-home');
+                } else {
+                    showNotification('Registration failed. An account with that username already exists.');
+                }
+            } catch (error) {
+                console.error("Registration error:", error);
+                showNotification('An error occurred during registration. Please try again.');
+            } finally {
+                isLoading = false;
+                render();
+            }
+        };
+
+        const renderLoading = () => {
+            root.innerHTML = `
+                <div class="flex items-center justify-center min-h-screen">
+                    <div class="h-10 w-10 animate-spin text-gray-400">
+                        ${icons.Loader2}
+                    </div>
+                </div>
+            `;
+        };
+
+        const renderFrontPage = () => {
+            root.innerHTML = `
+                <div class="flex flex-col items-center justify-center min-h-screen">
+                    <h1 class="text-4xl md:text-6xl font-extrabold text-gray-900 tracking-tight text-center mb-10">
+                        Tutor <span class="text-blue-600">&</span> Student Sessions
+                    </h1>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-6 w-full max-w-2xl">
+                        <button id="admin-login-btn" class="group flex flex-col items-center justify-center p-8 bg-white border border-gray-200 rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
+                            <span class="h-16 w-16 text-blue-500 group-hover:text-blue-700 transition-colors duration-300">${icons.Briefcase}</span>
+                            <span class="mt-4 text-xl font-semibold text-gray-700 group-hover:text-gray-900 transition-colors duration-300">Admin</span>
+                        </button>
+                        <button id="tutor-login-btn" class="group flex flex-col items-center justify-center p-8 bg-white border border-gray-200 rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
+                            <span class="h-16 w-16 text-emerald-500 group-hover:text-emerald-700 transition-colors duration-300">${icons.User}</span>
+                            <span class="mt-4 text-xl font-semibold text-gray-700 group-hover:text-gray-900 transition-colors duration-300">Tutor</span>
+                        </button>
+                        <button id="student-login-btn" class="group flex flex-col items-center justify-center p-8 bg-white border border-gray-200 rounded-2xl shadow-lg hover:shadow-2xl transition-all duration-300 transform hover:scale-105">
+                            <span class="h-16 w-16 text-indigo-500 group-hover:text-indigo-700 transition-colors duration-300">${icons.BookOpen}</span>
+                            <span class="mt-4 text-xl font-semibold text-gray-700 group-hover:text-gray-900 transition-colors duration-300">Student</span>
+                        </button>
+                    </div>
+                </div>
+            `;
+            document.getElementById('admin-login-btn').addEventListener('click', () => setPage('admin-auth'));
+            document.getElementById('tutor-login-btn').addEventListener('click', () => setPage('tutor-auth'));
+            document.getElementById('student-login-btn').addEventListener('click', () => setPage('student-auth'));
+        };
+
+        const renderAuthForm = (role) => {
+            const isStudentOrTutor = role === 'student' || role === 'tutor';
+            
+            // This is a dynamic state for the form
+            let isRegistering = false;
+
+            const updateForm = () => {
+                const title = isRegistering ? `Register as a ${role.charAt(0).toUpperCase() + role.slice(1)}` : `Sign In as a ${role.charAt(0).toUpperCase() + role.slice(1)}`;
+                const buttonText = isRegistering ? 'Register' : 'Sign In';
+                const toggleText = isRegistering ? 'Already have an account? Sign In' : 'Don\'t have an account? Register';
+
+                let registrationFields = '';
+                if (isRegistering) {
+                    registrationFields = `
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                            <input type="email" id="auth-email" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition duration-200" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Phone Number</label>
+                            <input type="tel" id="auth-phone" placeholder="0555555555" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition duration-200" required />
+                        </div>
+                    `;
+                }
+
+                let formHtml = `
+                    <div class="flex flex-col items-center justify-center min-h-screen">
+                        <div class="w-full max-w-md bg-white p-8 rounded-xl shadow-lg border border-gray-200">
+                            <h2 class="text-3xl font-bold text-center text-gray-900 mb-6">
+                                ${title}
+                            </h2>
+                            <form id="auth-form" class="space-y-6">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">Username</label>
+                                    <input type="text" id="auth-username" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition duration-200" required />
+                                </div>
+                                ${registrationFields}
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-1">Password</label>
+                                    <input type="password" id="auth-password" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition duration-200" required />
+                                </div>
+                                <button type="submit" id="submit-btn" class="w-full py-3 bg-blue-600 text-white font-semibold rounded-lg shadow-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all duration-200">
+                                    ${buttonText}
+                                </button>
+                            </form>
+                            ${isStudentOrTutor ? `<p class="text-center text-sm text-gray-500 mt-4"><button type="button" id="auth-toggle-btn" class="font-semibold text-blue-600 hover:text-blue-800">${toggleText}</button></p>` : ''}
+                            <p class="text-center text-sm text-gray-500 mt-4">
+                                <button type="button" id="back-to-front-btn" class="font-semibold text-blue-600 hover:text-blue-800">
+                                    Go back to front page
+                                </button>
+                            </p>
+                        </div>
+                    </div>
+                `;
+                root.innerHTML = formHtml;
+                
+                document.getElementById('back-to-front-btn').addEventListener('click', () => setPage('front-page'));
+
+                if (isStudentOrTutor) {
+                    document.getElementById('auth-toggle-btn').addEventListener('click', () => {
+                        isRegistering = !isRegistering;
+                        updateForm();
+                    });
+                }
+
+                document.getElementById('auth-form').addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const username = document.getElementById('auth-username').value;
+                    const password = document.getElementById('auth-password').value;
+                    if (isRegistering) {
+                        const email = document.getElementById('auth-email').value;
+                        const phoneNumber = document.getElementById('auth-phone').value;
+                        if (username && password && email && phoneNumber) {
+                            handleRegister(role, username, password, email, phoneNumber);
+                        } else {
+                            showNotification('Please fill in all the registration fields.');
+                        }
+                    } else {
+                        if (username && password) {
+                            handleSignIn(role, username, password);
+                        } else {
+                            showNotification('Please enter a username and password.');
+                        }
+                    }
+                });
+            };
+
+            updateForm();
+        };
+
+        const renderTutorHome = () => {
+            let sessionsList = [];
+            const handleCreateSession = async (courseCode, timeSlot) => {
+                if (!courseCode || !timeSlot) {
+                    showNotification('Please fill in both course code and time slot.');
+                    return;
+                }
+                try {
+                    await addDoc(collection(db, `artifacts/${appId}/public/data/sessions`), {
+                        tutorId: currentUser.uid,
+                        tutorUsername: currentUser.username,
+                        courseCode,
+                        timeSlot,
+                        status: 'available',
+                        studentId: null,
+                        studentUsername: null,
+                    });
+                    document.getElementById('new-session-course').value = '';
+                    document.getElementById('new-session-time').value = '';
+                    showNotification('Session created successfully.');
+                } catch (e) {
+                    console.error("Error adding document: ", e);
+                }
+            };
+
+            const handleUpdateSession = async (sessionId, updateData) => {
+                try {
+                    await updateDoc(doc(db, `artifacts/${appId}/public/data/sessions`, sessionId), updateData);
+                    if (updateData.status === 'accepted') {
+                        showNotification('Session accepted. Student has been notified.');
+                    } else if (updateData.status === 'rejected') {
+                        showNotification('Session rejected. Student has been notified.');
+                    }
+                } catch (e) {
+                    console.error("Error updating document: ", e);
+                }
+            };
+
+            const handleDeleteSession = async (sessionId) => {
+                try {
+                    await deleteDoc(doc(db, `artifacts/${appId}/public/data/sessions`, sessionId));
+                    showNotification('Session deleted successfully.');
+                } catch (e) {
+                    console.error("Error deleting document: ", e);
+                }
+            };
+
+            const renderTable = (sessionsList) => {
+                let tableRowsHtml = sessionsList.map(session => {
+                    let statusBadge = '';
+                    let actionsHtml = '';
+                    if (session.status === 'available') {
+                        statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">Available</span>`;
+                        actionsHtml = `<button class="p-2 bg-red-100 text-red-600 rounded-full hover:bg-red-200 transition-colors duration-200" data-action="delete" data-id="${session.id}">${icons.Trash2}</button>`;
+                    } else if (session.status === 'in-progress') {
+                        statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">Pending</span>`;
+                        actionsHtml = `
+                            <div class="flex gap-2">
+                                <button class="p-2 bg-green-100 text-green-600 rounded-full hover:bg-green-200 transition-colors duration-200" data-action="accept" data-id="${session.id}">${icons.Check}</button>
+                                <button class="p-2 bg-red-100 text-red-600 rounded-full hover:bg-red-200 transition-colors duration-200" data-action="reject" data-id="${session.id}">${icons.X}</button>
+                            </div>
+                        `;
+                    } else if (session.status === 'accepted') {
+                         statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">Accepted</span>`;
+                         actionsHtml = `<button class="p-2 bg-red-100 text-red-600 rounded-full hover:bg-red-200 transition-colors duration-200" data-action="delete" data-id="${session.id}">${icons.Trash2}</button>`;
+                    } else if (session.status === 'rejected') {
+                         statusBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">Rejected</span>`;
+                         actionsHtml = `<button class="p-2 bg-red-100 text-red-600 rounded-full hover:bg-red-200 transition-colors duration-200" data-action="delete" data-id="${session.id}">${icons.Trash2}</button>`;
+                    }
+                    return `
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.courseCode}</div></td>
+                            <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.timeSlot}</div></td>
+                            <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.studentUsername || 'N/A'}</div></td>
+                            <td class="px-6 py-4 whitespace-nowrap">${statusBadge}</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                                ${actionsHtml}
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+
+                tableRowsHtml += `
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                            <input type="text" id="new-session-course" placeholder="Enter Course Code" class="w-full px-2 py-1 border border-gray-300 rounded-md text-sm focus:ring-blue-500 focus:border-blue-500"/>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                            <input type="text" id="new-session-time" placeholder="Enter Time Slot" class="w-full px-2 py-1 border border-gray-300 rounded-md text-sm focus:ring-blue-500 focus:border-blue-500"/>
+                        </td>
+                         <td class="px-6 py-4 whitespace-nowrap">
+                            <div class="text-sm text-gray-400">N/A</div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                             <div class="text-sm text-gray-400">Available</div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                            <button id="add-session-btn" class="p-2 bg-blue-500 text-white rounded-full hover:bg-blue-600 transition-colors duration-200">
+                                ${icons.Plus}
+                            </button>
+                        </td>
+                    </tr>
+                `;
+
+                const contentHtml = `
+                    <div class="p-4 md:p-8">
+                        <div class="flex justify-between items-center mb-6">
+                            <h1 class="text-3xl font-bold text-gray-900">Tutor Dashboard</h1>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm text-gray-500 hidden md:block">User ID: <span class="font-mono">${currentUser.uid}</span></span>
+                                <button id="logout-btn" class="py-2 px-4 bg-red-500 text-white rounded-lg shadow-md hover:bg-red-600 transition-colors duration-200">
+                                    Log Out
+                                </button>
+                            </div>
+                        </div>
+                        <div class="relative overflow-x-auto bg-white rounded-lg shadow-lg">
+                            <table class="min-w-full divide-y divide-gray-200">
+                                <thead class="bg-gray-50">
+                                    <tr>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Course Code</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Time Slot</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Student</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="bg-white divide-y divide-gray-200">
+                                    ${tableRowsHtml}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+                root.innerHTML = contentHtml;
+
+                document.getElementById('logout-btn').addEventListener('click', () => setPage('front-page'));
+                document.getElementById('add-session-btn').addEventListener('click', () => {
+                    const courseCode = document.getElementById('new-session-course').value;
+                    const timeSlot = document.getElementById('new-session-time').value;
+                    handleCreateSession(courseCode, timeSlot);
+                });
+
+                document.querySelectorAll('[data-action]').forEach(button => {
+                    button.addEventListener('click', (e) => {
+                        const action = e.currentTarget.dataset.action;
+                        const id = e.currentTarget.dataset.id;
+                        if (action === 'delete') handleDeleteSession(id);
+                        if (action === 'accept') handleUpdateSession(id, { status: 'accepted', studentUsername: sessionsList.find(s => s.id === id)?.studentUsername });
+                        if (action === 'reject') handleUpdateSession(id, { status: 'rejected', studentUsername: sessionsList.find(s => s.id === id)?.studentUsername });
+                    });
+                });
+            };
+
+            const sessionsCollectionRef = collection(db, `artifacts/${appId}/public/data/sessions`);
+            const q = query(sessionsCollectionRef, where('tutorId', '==', currentUser.uid));
+            unsubscribe = onSnapshot(q, (snapshot) => {
+                sessionsList = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                renderTable(sessionsList);
+            }, (error) => {
+                console.error("Error fetching sessions: ", error);
+            });
+        };
+
+        const renderStudentHome = () => {
+            let allSessions = [];
+            let courseCodes = [];
+            let filterCourse = 'all';
+
+            const handleSelectSession = async (sessionId) => {
+                try {
+                    await updateDoc(doc(db, `artifacts/${appId}/public/data/sessions`, sessionId), {
+                        status: 'in-progress',
+                        studentId: currentUser.uid,
+                        studentUsername: currentUser.username,
+                    });
+                    showNotification('Session selected. Tutor has been notified for approval.');
+                } catch (e) {
+                    console.error("Error selecting session: ", e);
+                }
+            };
+
+            const renderTable = () => {
+                const filteredSessions = allSessions.filter(session =>
+                    (filterCourse === 'all' || session.courseCode === filterCourse) && session.tutorId !== currentUser.uid
+                );
+                
+                const tableRowsHtml = filteredSessions.map(session => {
+                    let statusHtml;
+                    let actionsHtml = '';
+                    if (session.studentId === currentUser.uid) {
+                        if (session.status === 'in-progress') {
+                            statusHtml = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">Pending</span>`;
+                        } else if (session.status === 'accepted') {
+                            statusHtml = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">Accepted</span>`;
+                        } else if (session.status === 'rejected') {
+                             statusHtml = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">Rejected</span>`;
+                        }
+                    } else if (session.status === 'available') {
+                        statusHtml = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">Available</span>`;
+                        actionsHtml = `<button class="p-2 bg-blue-500 text-white rounded-full hover:bg-blue-600 transition-colors duration-200" data-action="select" data-id="${session.id}">${icons.Check}</button>`;
+                    } else {
+                        statusHtml = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-300 text-gray-600">Unavailable</span>`;
+                    }
+
+                    return `
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.courseCode}</div></td>
+                            <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.timeSlot}</div></td>
+                            <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.tutorUsername}</div></td>
+                            <td class="px-6 py-4 whitespace-nowrap">${statusHtml}</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">${actionsHtml}</td>
+                        </tr>
+                    `;
+                }).join('');
+
+                const courseOptions = ['<option value="all">All Courses</option>', ...courseCodes.map(code => `<option value="${code}">${code}</option>`)].join('');
+
+                const contentHtml = `
+                    <div class="p-4 md:p-8">
+                        <div class="flex justify-between items-center mb-6">
+                            <h1 class="text-3xl font-bold text-gray-900">Student Dashboard</h1>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm text-gray-500 hidden md:block">User ID: <span class="font-mono">${currentUser.uid}</span></span>
+                                <button id="logout-btn" class="py-2 px-4 bg-red-500 text-white rounded-lg shadow-md hover:bg-red-600 transition-colors duration-200">Log Out</button>
+                            </div>
+                        </div>
+                        <div class="flex flex-col sm:flex-row items-center gap-4 mb-6">
+                            <label for="course-filter" class="text-sm font-medium text-gray-700">Filter by Course:</label>
+                            <div class="relative w-full sm:w-1/2 md:w-1/3 lg:w-1/4">
+                                <select id="course-filter" class="block appearance-none w-full bg-white border border-gray-300 text-gray-700 py-2 px-4 pr-8 rounded-lg leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                    ${courseOptions}
+                                </select>
+                                <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
+                                    <svg class="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="relative overflow-x-auto bg-white rounded-lg shadow-lg">
+                            <table class="min-w-full divide-y divide-gray-200">
+                                <thead class="bg-gray-50">
+                                    <tr>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Course Code</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Time Slot</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tutor</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                        <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="bg-white divide-y divide-gray-200">
+                                    ${tableRowsHtml}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                `;
+                root.innerHTML = contentHtml;
+                document.getElementById('logout-btn').addEventListener('click', () => setPage('front-page'));
+                document.getElementById('course-filter').value = filterCourse;
+                document.getElementById('course-filter').addEventListener('change', (e) => {
+                    filterCourse = e.target.value;
+                    renderTable();
+                });
+                document.querySelectorAll('[data-action="select"]').forEach(button => {
+                    button.addEventListener('click', (e) => handleSelectSession(e.currentTarget.dataset.id));
+                });
+            };
+
+            const sessionsCollectionRef = collection(db, `artifacts/${appId}/public/data/sessions`);
+            unsubscribe = onSnapshot(sessionsCollectionRef, (snapshot) => {
+                allSessions = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                courseCodes = [...new Set(allSessions.map(s => s.courseCode))];
+                renderTable();
+            }, (error) => {
+                console.error("Error fetching sessions: ", error);
+            });
+        };
+
+        const renderAdminHome = () => {
+            let allSessions = [];
+            let allUsers = [];
+            let month = '';
+            let activeTab = 'sessions'; // default tab
+
+            const handlePrintPDF = () => {
+                if (!month) {
+                    showNotification('Please select a month to print.');
+                    return;
+                }
+                if (typeof window.jsPDF === 'undefined') {
+                    showNotification('PDF library not loaded. Please try refreshing the page.');
+                    return;
+                }
+                const doc = new window.jsPDF();
+                const filteredSessions = allSessions.filter(session => {
+                    const sessionDate = new Date(session.timeSlot);
+                    if (isNaN(sessionDate)) return false;
+                    const sessionMonth = sessionDate.toLocaleString('default', { month: 'long' });
+                    return sessionMonth.toLowerCase() === month.toLowerCase();
+                });
+                const tableData = filteredSessions.map(session => [
+                    session.courseCode,
+                    session.timeSlot,
+                    session.tutorUsername,
+                    session.studentUsername || 'N/A',
+                    session.status,
+                ]);
+                doc.text(`Tutor Sessions for ${month}`, 14, 15);
+                doc.autoTable({
+                    head: [['Course Code', 'Time Slot', 'Tutor', 'Student', 'Status']],
+                    body: tableData,
+                    startY: 20,
+                });
+                doc.save(`sessions-report-${month}.pdf`);
+            };
+            
+            const handleClearSessions = async () => {
+                showConfirmModal("Are you sure you want to clear all sessions? This action cannot be undone.", async () => {
+                    try {
+                        const sessionsCollectionRef = collection(db, `artifacts/${appId}/public/data/sessions`);
+                        const querySnapshot = await getDocs(sessionsCollectionRef);
+                        const batch = db.batch();
+                        querySnapshot.forEach(doc => {
+                            batch.delete(doc.ref);
+                        });
+                        await batch.commit();
+                        showNotification('All sessions have been cleared successfully.');
+                    } catch (e) {
+                        console.error("Error clearing sessions:", e);
+                        showNotification('An error occurred while clearing sessions.');
+                    }
+                });
+            };
+
+            const handleClearAllAccounts = async () => {
+                showConfirmModal("Are you sure you want to delete all user accounts? This will not delete the Admin account.", async () => {
+                    try {
+                        const usersCollectionRef = collection(db, `artifacts/${appId}/public/data/users`);
+                        const querySnapshot = await getDocs(usersCollectionRef);
+                        const batch = db.batch();
+                        querySnapshot.forEach(doc => {
+                             // Do not delete the admin user
+                            if (doc.data().role !== 'admin') {
+                                batch.delete(doc.ref);
+                            }
+                        });
+                        await batch.commit();
+                        showNotification('All user accounts have been cleared successfully.');
+                    } catch (e) {
+                        console.error("Error clearing user accounts:", e);
+                        showNotification('An error occurred while clearing user accounts.');
+                    }
+                });
+            };
+
+            const renderContent = () => {
+                const sessionManagementContent = `
+                    <div class="flex flex-wrap items-center gap-4 mb-6">
+                        <div class="flex items-center gap-4">
+                            <label for="month-select" class="text-sm font-medium text-gray-700">Filter and Print:</label>
+                            <div class="relative w-full sm:w-auto">
+                                <select id="month-select" class="block appearance-none w-full bg-white border border-gray-300 text-gray-700 py-2 px-4 pr-8 rounded-lg leading-tight focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                    ${['<option value="">Select Month</option>', ...['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map(m => `<option value="${m}">${m}</option>`)].join('')}
+                                </select>
+                                <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-gray-700">
+                                    <svg class="fill-current h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                                </div>
+                            </div>
+                            <button id="print-pdf-btn" class="flex items-center gap-2 py-2 px-4 bg-blue-600 text-white rounded-lg shadow-md hover:bg-blue-700 transition-colors duration-200">
+                                ${icons.Printer}
+                                Print PDF
+                            </button>
+                        </div>
+                        <button id="clear-sessions-btn" class="flex items-center gap-2 py-2 px-4 bg-red-600 text-white rounded-lg shadow-md hover:bg-red-700 transition-colors duration-200">
+                            ${icons.Wand2}
+                            Clear All Sessions
+                        </button>
+                    </div>
+                    <div class="relative overflow-x-auto bg-white rounded-lg shadow-lg">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Course Code</th>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Time Slot</th>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Tutor</th>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Student</th>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200">
+                                ${allSessions.map(session => `
+                                    <tr>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.courseCode}</div></td>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.timeSlot}</div></td>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.tutorUsername}</div></td>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.studentUsername || 'N/A'}</div></td>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${session.status}</div></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+
+                const userManagementContent = `
+                    <div class="flex justify-end mb-6">
+                         <button id="clear-accounts-btn" class="flex items-center gap-2 py-2 px-4 bg-red-600 text-white rounded-lg shadow-md hover:bg-red-700 transition-colors duration-200">
+                            ${icons.Wand2}
+                            Clear All Accounts
+                        </button>
+                    </div>
+                    <div class="relative overflow-x-auto bg-white rounded-lg shadow-lg">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Username</th>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Role</th>
+                                    <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">User ID</th>
+                                </tr>
+                            </thead>
+                            <tbody class="bg-white divide-y divide-gray-200">
+                                ${allUsers.map(user => `
+                                    <tr>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${user.username}</div></td>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${user.role}</div></td>
+                                        <td class="px-6 py-4 whitespace-nowrap"><div class="text-sm text-gray-900">${user.id}</div></td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+
+                const contentHtml = `
+                    <div class="p-4 md:p-8">
+                        <div class="flex justify-between items-center mb-6">
+                            <h1 class="text-3xl font-bold text-gray-900">Admin Dashboard</h1>
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm text-gray-500 hidden md:block">User ID: <span class="font-mono">${currentUser.uid}</span></span>
+                                <button id="logout-btn" class="py-2 px-4 bg-red-500 text-white rounded-lg shadow-md hover:bg-red-600 transition-colors duration-200">Log Out</button>
+                            </div>
+                        </div>
+                        <div class="flex border-b border-gray-200 mb-6">
+                            <button id="sessions-tab" class="py-2 px-4 text-sm font-medium focus:outline-none ${activeTab === 'sessions' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500 hover:text-gray-700'}">Session Management</button>
+                            <button id="users-tab" class="py-2 px-4 text-sm font-medium focus:outline-none ${activeTab === 'users' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500 hover:text-gray-700'}">User Management</button>
+                        </div>
+
+                        ${activeTab === 'sessions' ? sessionManagementContent : userManagementContent}
+
+                    </div>
+                `;
+                root.innerHTML = contentHtml;
+
+                document.getElementById('logout-btn').addEventListener('click', () => setPage('front-page'));
+                document.getElementById('sessions-tab').addEventListener('click', () => { activeTab = 'sessions'; renderContent(); });
+                document.getElementById('users-tab').addEventListener('click', () => { activeTab = 'users'; renderContent(); });
+
+                // Event listeners for sessions tab
+                if (activeTab === 'sessions') {
+                    document.getElementById('month-select').value = month;
+                    document.getElementById('month-select').addEventListener('change', (e) => { month = e.target.value; });
+                    document.getElementById('print-pdf-btn').addEventListener('click', handlePrintPDF);
+                    document.getElementById('clear-sessions-btn').addEventListener('click', handleClearSessions);
+                }
+
+                // Event listeners for users tab
+                if (activeTab === 'users') {
+                    document.getElementById('clear-accounts-btn').addEventListener('click', handleClearAllAccounts);
+                }
+            };
+
+            const sessionsCollectionRef = collection(db, `artifacts/${appId}/public/data/sessions`);
+            const usersCollectionRef = collection(db, `artifacts/${appId}/public/data/users`);
+
+            // Use one onSnapshot to update both data arrays
+            unsubscribe = onSnapshot(sessionsCollectionRef, (sessionsSnapshot) => {
+                allSessions = sessionsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                
+                onSnapshot(usersCollectionRef, (usersSnapshot) => {
+                    allUsers = usersSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                    renderContent();
+                }, (error) => {
+                    console.error("Error fetching users: ", error);
+                });
+
+            }, (error) => {
+                console.error("Error fetching sessions: ", error);
+            });
+        };
+
+        const render = () => {
+            if (isLoading) {
+                renderLoading();
+                return;
+            }
+
+            switch (page) {
+                case 'front-page':
+                    renderFrontPage();
+                    break;
+                case 'tutor-auth':
+                    renderAuthForm('tutor');
+                    break;
+                case 'student-auth':
+                    renderAuthForm('student');
+                    break;
+                case 'admin-auth':
+                    renderAuthForm('admin');
+                    break;
+                case 'tutor-home':
+                    renderTutorHome();
+                    break;
+                case 'student-home':
+                    renderStudentHome();
+                    break;
+                case 'admin-home':
+                    renderAdminHome();
+                    break;
+                default:
+                    renderFrontPage();
+            }
+        };
+
+        // Initialize Firebase on window load
+        window.onload = async () => {
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                onAuthStateChanged(auth, async (user) => {
+                    if (user) {
+                        // Check for hardcoded admin user
+                        if (user.uid === 'admin-user-id') {
+                            currentUser = { uid: user.uid, username: 'Admin', role: 'admin' };
+                            page = 'admin-home';
+                        } else {
+                            const userRef = doc(db, `artifacts/${appId}/public/data/users`, user.uid);
+                            const userSnap = await getDoc(userRef);
+                            if (userSnap.exists()) {
+                                currentUser = { uid: user.uid, ...userSnap.data() };
+                                page = currentUser.role === 'tutor' ? 'tutor-home' : 'student-home';
+                            } else {
+                                // If user is from initial auth token and not found, assume anonymous
+                                currentUser = { uid: user.uid, username: 'Guest', role: 'guest' };
+                                page = 'front-page';
+                            }
+                        }
+                    } else {
+                        currentUser = null;
+                        page = 'front-page';
+                        // Ensure listener is cleared on logout
+                        if (unsubscribe) {
+                            unsubscribe();
+                            unsubscribe = null;
+                        }
+                    }
+                    isLoading = false;
+                    render();
+                });
+
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Error initializing Firebase:", error);
+                isLoading = false;
+                render();
+            }
+        };
+
+    </script>
+</body>
+</html>
